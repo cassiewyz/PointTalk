@@ -71,7 +71,7 @@ final class SpeechRecorder {
     static func prepareVocab(_ words: [String]) async {
         guard !words.isEmpty else { vocabModel = nil; vocabKey = ""; return }
         var h: UInt64 = 5381
-        for b in words.joined(separator: "\n").utf8 { h = (h &* 33) &+ UInt64(b) }
+        for b in (Lang.speechLocale + "\n" + words.joined(separator: "\n")).utf8 { h = (h &* 33) &+ UInt64(b) }
         let key = String(h, radix: 16)
         if key == vocabKey, vocabModel != nil { return }
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -81,7 +81,7 @@ final class SpeechRecorder {
         if FileManager.default.fileExists(atPath: done.path) { vocabModel = cfg; vocabKey = key; return }
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let data = SFCustomLanguageModelData(locale: Locale(identifier: "zh-CN"), identifier: "local.pointtalk.vocab", version: "1") {
+            let data = SFCustomLanguageModelData(locale: Locale(identifier: Lang.speechLocale), identifier: "local.pointtalk.vocab", version: "1") {
                 for w in words { SFCustomLanguageModelData.PhraseCount(phrase: w, count: 60) }
             }
             let asset = dir.appendingPathComponent("vocab.bin")
@@ -102,7 +102,7 @@ final class SpeechRecorder {
         let r = SFSpeechAudioBufferRecognitionRequest()
         r.requiresOnDeviceRecognition = true
         r.shouldReportPartialResults = true
-        r.contextualStrings = Array((["这个", "那个", "这里", "这一块"] + liveHints).prefix(100))
+        r.contextualStrings = Array((["这个", "那个", "这里", "这一块", "this", "that one", "here"] + liveHints).prefix(100))
         if let m = SpeechRecorder.vocabModel { r.customizedLanguageModel = m }
         liveLock.lock(); liveReq = r; liveLock.unlock()
         liveTask = recognizer.recognitionTask(with: r) { [weak self] res, _ in
@@ -134,9 +134,9 @@ final class SpeechRecorder {
     }
 
     func start() throws {
-        guard let recognizer, recognizer.isAvailable else { throw err("语音识别不可用") }
+        guard let recognizer, recognizer.isAvailable else { throw err(L("语音识别不可用", "Speech recognition is unavailable")) }
         guard recognizer.supportsOnDeviceRecognition else {
-            throw err("这台 Mac 还没有中文离线识别模型。请到 系统设置 → 键盘 → 听写 打开听写并选中文，等它下载完再试。")
+            throw err(Lang.en ? "This Mac doesn't have the offline English speech model yet. Turn on Dictation with English in System Settings → Keyboard → Dictation, wait for the download, then try again." : "这台 Mac 还没有中文离线识别模型。请到 系统设置 → 键盘 → 听写 打开听写并选中文，等它下载完再试。")
         }
         // 录音时只录不转；停止后把整段录音一次性交给识别器（更稳，53 秒约 2 秒转完）
         gotFirstBuffer = false
@@ -144,7 +144,7 @@ final class SpeechRecorder {
 
         let input = engine.inputNode
         let fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw err("拿不到麦克风输入（可能没有麦克风权限）") }
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { throw err(L("拿不到麦克风输入（可能没有麦克风权限）", "No microphone input (microphone permission may be off)")) }
         // 同时把录音存成文件，方便排查“没听清”的情况
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("pointtalk-\(UUID().uuidString).caf")
         audioFile = try? AVAudioFile(forWriting: url, settings: fmt.settings)
@@ -180,7 +180,7 @@ final class SpeechRecorder {
         engine.inputNode.removeTap(onBus: 0)
         stopLive()
         audioFile = nil   // 关闭文件，写入完成
-        guard recordingActive, let url = lastAudioURL else { done(.failure(err("没有在录音"))); return }
+        guard recordingActive, let url = lastAudioURL else { done(.failure(err(L("没有在录音", "Not recording")))); return }
         recordingActive = false
         let base = audioStart
         var delivered = false
@@ -199,7 +199,7 @@ final class SpeechRecorder {
         // 兜底：识别迟迟不返回就报错，免得卡住
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
             self?.task?.cancel()
-            deliver(.failure(err("语音识别超时")))
+            deliver(.failure(err(L("语音识别超时", "Speech recognition timed out"))))
         }
     }
 
@@ -216,7 +216,7 @@ final class SpeechRecorder {
     /// 识别一个音频文件（离线），时间从 0 开始。录音结束后和自测都走这里。
     /// hints：提示词（屏幕上出现过的文字、常用词表），让识别器更容易听对专有名词
     func recognizeFile(_ url: URL, hints: [String] = [], _ done: @escaping (Result<(String, [Word]), Error>) -> Void) {
-        guard let recognizer else { done(.failure(err("语音识别不可用"))); return }
+        guard let recognizer else { done(.failure(err(L("语音识别不可用", "Speech recognition is unavailable")))); return }
         let req = SFSpeechURLRecognitionRequest(url: url)
         req.requiresOnDeviceRecognition = true
         req.addsPunctuation = true

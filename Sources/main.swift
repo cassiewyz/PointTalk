@@ -18,7 +18,7 @@ final class Controller: NSObject {
     static let shared = Controller()
 
     private var statusItem: NSStatusItem!
-    private let speech = SpeechRecorder(locale: "zh-CN")
+    private var speech = SpeechRecorder(locale: Lang.speechLocale)
     private let grabber = ScreenGrabber()
     private var overlay: NSPanel?
 
@@ -95,9 +95,11 @@ final class Controller: NSObject {
         let fm = FileManager.default
         if !fm.fileExists(atPath: vocabURL.path) {
             let tpl = """
-            # PointTalk 常用词表：一行一个词或短语，语音识别会优先往这些词上靠。
+            # PointTalk 常用词表 / vocabulary list：一行一个词或短语 / one word or phrase per line.
             # 适合放：产品名、项目名、英文缩写、人名、你常说但总被听错的词。以 # 开头的行会被忽略。
+            # Good for product and project names, abbreviations, people's names. Lines starting with # are ignored.
             # 读音相近的会自动纠正（例如“迷你Max”→ MiniMax）；读音不像的，在等号后面写上它常被听成什么：
+            # Sound-alikes are fixed automatically; for others, list what it gets heard as after "=":
             #   Obsidian = NCT, 欧比斯点
             PointTalk
             Claude
@@ -192,36 +194,56 @@ final class Controller: NSObject {
 
     func rebuildMenu() {
         let m = NSMenu()
-        m.addItem(withTitle: "轻点【右 Option】开始，再点一下结束（Esc 取消）", action: nil, keyEquivalent: "")
-        m.addItem(withTitle: "录音中：光标下的元素实时高亮，说“这个”自动锁定", action: nil, keyEquivalent: "")
-        m.addItem(withTitle: "⌃+滚轮 换大小层级 · ⌃+点击 锁定 · ⌃+拖动 框选", action: nil, keyEquivalent: "")
-        m.addItem(withTitle: "录音中按鼠标中键/侧键 = 打点（精确锚定）", action: nil, keyEquivalent: "")
+        m.addItem(withTitle: L("轻点【右 Option】开始，再点一下结束（Esc 取消）", "Tap Right Option to start, tap again to stop (Esc cancels)"), action: nil, keyEquivalent: "")
+        m.addItem(withTitle: L("录音中：光标下的元素实时高亮，说“这个”自动锁定", "While recording: the element under the cursor is highlighted; saying “this” locks it"), action: nil, keyEquivalent: "")
+        m.addItem(withTitle: L("⌃+滚轮 换大小层级 · ⌃+点击 锁定 · ⌃+拖动 框选", "⌃+scroll: change level · ⌃+click: lock · ⌃+drag: box select"), action: nil, keyEquivalent: "")
+        m.addItem(withTitle: L("录音中按鼠标中键/侧键 = 打点（精确锚定）", "Middle/side mouse button while recording = marker"), action: nil, keyEquivalent: "")
         m.addItem(.separator())
         func perm(_ ok: Bool, _ name: String) -> NSMenuItem {
             NSMenuItem(title: (ok ? "✅ " : "⚠️ ") + name, action: #selector(openPrivacy), keyEquivalent: "")
         }
-        let p1 = perm(AXIsProcessTrusted(), "辅助功能")
-        let p2 = perm(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, "麦克风")
-        let p3 = perm(CGPreflightScreenCaptureAccess(), "屏幕录制")
-        let p4 = perm(speech.onDeviceAvailable, "中文离线识别模型")
+        let p1 = perm(AXIsProcessTrusted(), L("辅助功能", "Accessibility"))
+        let p2 = perm(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, L("麦克风", "Microphone"))
+        let p3 = perm(CGPreflightScreenCaptureAccess(), L("屏幕录制", "Screen Recording"))
+        let p4 = perm(speech.onDeviceAvailable, L("中文离线识别模型", "Offline English speech model"))
         for p in [p1, p2, p3, p4] { p.target = self; m.addItem(p) }
         m.addItem(.separator())
-        let ap = NSMenuItem(title: "松开后自动填进 Claude 输入框", action: #selector(toggleAutoPaste), keyEquivalent: "")
+        let ap = NSMenuItem(title: L("松开后自动填进 Claude 输入框", "Auto-fill Claude after recording"), action: #selector(toggleAutoPaste), keyEquivalent: "")
         ap.target = self; ap.state = autoPaste ? .on : .off
         m.addItem(ap)
-        let win = NSMenuItem(title: "打开 PointTalk 窗口（权限/用法）", action: #selector(openPrivacy), keyEquivalent: "")
+        let lang = NSMenuItem(title: "语言 / Language", action: nil, keyEquivalent: "")
+        let langMenu = NSMenu()
+        for (title, en) in [("中文", false), ("English", true)] {
+            let it = NSMenuItem(title: title, action: #selector(pickLanguage(_:)), keyEquivalent: "")
+            it.target = self; it.tag = en ? 1 : 0; it.state = Lang.en == en ? .on : .off
+            langMenu.addItem(it)
+        }
+        lang.submenu = langMenu
+        m.addItem(lang)
+        let win = NSMenuItem(title: L("打开 PointTalk 窗口（权限/用法）", "Open PointTalk window (permissions / how to use)"), action: #selector(openPrivacy), keyEquivalent: "")
         win.target = self; m.addItem(win)
-        let vocab = NSMenuItem(title: "编辑常用词表（让识别听对专有名词）", action: #selector(openVocab), keyEquivalent: "")
+        let vocab = NSMenuItem(title: L("编辑常用词表（让识别听对专有名词）", "Edit vocabulary list (helps recognize names and terms)"), action: #selector(openVocab), keyEquivalent: "")
         vocab.target = self; m.addItem(vocab)
-        let open = NSMenuItem(title: "打开记录文件夹", action: #selector(openFolder), keyEquivalent: "")
+        let open = NSMenuItem(title: L("打开记录文件夹", "Open captures folder"), action: #selector(openFolder), keyEquivalent: "")
         open.target = self; m.addItem(open)
         m.addItem(.separator())
-        let q = NSMenuItem(title: "退出 PointTalk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let q = NSMenuItem(title: L("退出 PointTalk", "Quit PointTalk"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         m.addItem(q)
         statusItem.menu = m
     }
 
     @objc func toggleAutoPaste() { autoPaste.toggle(); rebuildMenu() }
+    @objc func pickLanguage(_ sender: NSMenuItem) { setLanguage(english: sender.tag == 1) }
+
+    /// 切换界面和识别语言（录音中不切）
+    func setLanguage(english: Bool) {
+        guard !recording, !processing, english != Lang.en else { return }
+        Lang.set(english: english)
+        speech = SpeechRecorder(locale: Lang.speechLocale)
+        Task { await SpeechRecorder.prepareVocab(Controller.loadVocab()) }
+        rebuildMenu()
+        StatusWindow.shared.rebuild()
+    }
     @objc func openFolder() { NSWorkspace.shared.open(outRoot) }
     @objc func openVocab() { _ = Controller.loadVocab(); NSWorkspace.shared.open(Controller.vocabURL) }
     @objc func openPrivacy() { StatusWindow.shared.show() }
@@ -368,7 +390,7 @@ final class Controller: NSObject {
     private var processing = false
 
     func begin() {
-        if processing { toast("还在处理上一条，稍等"); return }
+        if processing { toast(L("还在处理上一条，稍等", "Still processing the last one, one moment")); return }
         touch()
         recording = true
         pressT = CACurrentMediaTime()
@@ -384,7 +406,7 @@ final class Controller: NSObject {
             try speech.start()
         } catch {
             recording = false
-            notify("无法开始录音", error.localizedDescription)
+            notify(L("无法开始录音", "Couldn't start recording"), error.localizedDescription)
             setIcon(.error)
             return
         }
@@ -392,7 +414,8 @@ final class Controller: NSObject {
         showOverlay()
         canvas.show()
         installMouseTap()
-        toast("录音中 · 说“这个”自动锁定 · ⌃滚轮换大小 · ⌃点/⌃拖 选定 · 再点右 Option 结束", seconds: 3)
+        toast(L("录音中 · 说“这个”自动锁定 · ⌃滚轮换大小 · ⌃点/⌃拖 选定 · 再点右 Option 结束",
+                "Recording · say “this” to lock · ⌃scroll: level · ⌃click/⌃drag: select · tap Right Option to stop"), seconds: 3)
         Task { await grabber.refresh() }
         tick()
         // 录音时每秒 30 次记录光标（足够判断停留，比 60 次省一半）
@@ -405,7 +428,7 @@ final class Controller: NSObject {
         guard recording else { return }
         let now = CACurrentMediaTime()
         if now - pressT >= maxRecord {
-            toast("已到 \(Int(maxRecord / 60)) 分钟上限，自动结束", seconds: nil)
+            toast(String(format: L("已到 %d 分钟上限，自动结束", "Reached the %d-minute limit, stopping"), Int(maxRecord / 60)), seconds: nil)
             end()
             return
         }
@@ -468,19 +491,19 @@ final class Controller: NSObject {
         var items: [Canvas.Item] = []
         for (i, r) in refs.enumerated() {
             let rect = r.rect ?? CGRect(x: r.p.x - 14, y: r.p.y - 14, width: 28, height: 28)
-            let text = r.kind == .box ? "框选" : (r.info?.label ?? "")
+            let text = r.kind == .box ? L("框选", "box") : (r.info?.label ?? "")
             items.append(Canvas.Item(rect: rect, label: Controller.tag(i) + " " + text, style: .locked))
         }
         if let s = boxStart, let q = boxNow {
             items.append(Canvas.Item(rect: CGRect(x: min(s.x, q.x), y: min(s.y, q.y), width: abs(q.x - s.x), height: abs(q.y - s.y)),
-                                     label: "框选", style: .drag))
+                                     label: L("框选", "box"), style: .drag))
         } else if let pr = live, let sel = pr.pick(levelOffset) {
-            let lv = pr.chain.count > 1 ? "  ⌃滚轮 \(sel.idx + 1)/\(pr.chain.count)" : ""
+            let lv = pr.chain.count > 1 ? "  " + L("⌃滚轮", "⌃scroll") + " \(sel.idx + 1)/\(pr.chain.count)" : ""
             items.append(Canvas.Item(rect: sel.info.frame, label: sel.info.label + lv, style: .live))
         } else if liveFailed {
             let p = lastProbeP
             items.append(Canvas.Item(rect: CGRect(x: p.x - 20, y: p.y - 20, width: 40, height: 40),
-                                     label: "无法识别元素，将附截图", style: .unknown))
+                                     label: L("无法识别元素，将附截图", "No element found, will attach a screenshot"), style: .unknown))
         }
         canvas.set(items)
     }
@@ -558,7 +581,7 @@ final class Controller: NSObject {
         removeMouseTap(); canvas.hide(); boxStart = nil
         speech.cancel()
         setIcon(.idle)
-        toast("已取消")
+        toast(L("已取消", "Cancelled"))
     }
 
     func end() {
@@ -568,7 +591,7 @@ final class Controller: NSObject {
         hideOverlay()
         removeMouseTap(); canvas.hide(); boxStart = nil
         setIcon(.working)
-        toast("处理中…", seconds: nil)
+        toast(L("处理中…", "Processing…"), seconds: nil)
         processing = true
         let releaseT = CACurrentMediaTime()
         var hints = Controller.loadVocab()
@@ -580,7 +603,7 @@ final class Controller: NSObject {
                 case .failure(let e):
                     Controller.shared.processing = false
                     Controller.shared.setIcon(.error)
-                    Controller.shared.notify("没听清", e.localizedDescription)
+                    Controller.shared.notify(L("没听清", "Didn't catch that"), e.localizedDescription)
                 case .success(let (raw, words)):
                     let (text, fixes) = Corrector.fix(raw, hints: Controller.shared.lastHints, aliases: Controller.aliases())
                     Controller.shared.lastFixes = fixes
@@ -621,9 +644,13 @@ final class Controller: NSObject {
             let level = speech.peak
             try? "peak=\(level)\n".write(to: dir.appendingPathComponent("words.txt"), atomically: true, encoding: .utf8)
             if level < 0.003 {
-                notify("没有录到声音", "麦克风收到的几乎是静音（音量峰值 \(String(format: "%.4f", level))）。\n请到 PointTalk 窗口确认“麦克风”是 ✅；如果已经是 ✅，到 系统设置 → 声音 → 输入 看看输入音量和设备。")
+                notify(L("没有录到声音", "No sound recorded"), Lang.en
+                    ? "The microphone picked up almost silence (peak level \(String(format: "%.4f", level))).\nCheck that Microphone shows ✅ in the PointTalk window; if it does, check the input device and level in System Settings → Sound → Input."
+                    : "麦克风收到的几乎是静音（音量峰值 \(String(format: "%.4f", level))）。\n请到 PointTalk 窗口确认“麦克风”是 ✅；如果已经是 ✅，到 系统设置 → 声音 → 输入 看看输入音量和设备。")
             } else {
-                notify("没识别出文字", "录到了声音（音量峰值 \(String(format: "%.3f", level))），但离线识别没转出文字。可以说得再清楚、离麦克风近一点再试；录音已保存在：\n\(dir.path)")
+                notify(L("没识别出文字", "No text recognized"), Lang.en
+                    ? "Sound was recorded (peak level \(String(format: "%.3f", level))), but offline recognition produced no text. Try speaking more clearly or closer to the microphone. The recording is saved in:\n\(dir.path)"
+                    : "录到了声音（音量峰值 \(String(format: "%.3f", level))），但离线识别没转出文字。可以说得再清楚、离麦克风近一点再试；录音已保存在：\n\(dir.path)")
             }
             return
         }
@@ -668,14 +695,14 @@ final class Controller: NSObject {
         }
         /// 一个锁定（或停留）的目标 → 结构化字段；信息不够或和外观有关时附图
         func target(_ r: Ref, name: String, label: String) -> [(String, J?)] {
-            var kv: [(String, J?)] = [("basis", .s(r.kind.rawValue))]
+            var kv: [(String, J?)] = [("basis", .s(r.kind.label))]
             if r.kind == .box {
                 kv.append(("box", J.rect(r.rect)))
                 let words = r.rect.flatMap { ocr($0, r.t) }
                 kv.append(("boxText", J.str(words)))
                 kv.append(("under", J.element(r.info)))
                 let weak = words == nil && !(r.info?.hasText ?? false)
-                kv.append(("confidence", .s(weak ? "中" : "高")))
+                kv.append(("confidence", .s(weak ? L("中", "medium") : L("高", "high"))))
                 if visual || weak, let s = shot(r.p, r.t, r.rect, name: name, label: label) {
                     imageCount += 1; kv.append(("image", J.str(s.zoom ?? s.full)))
                 }
@@ -688,7 +715,7 @@ final class Controller: NSObject {
             let generic = ["AXGroup", "AXWebArea", "AXScrollArea", "AXWindow", "AXUnknown", "AXSplitGroup", "AXLayoutArea"]
             // 整个窗口/网页/大容器：有标题也说明不了指的是哪一块
             let weak = r.info == nil || (!(r.info!.hasText) && nearby == nil) || generic.contains(r.info!.role)
-            let conf = r.info == nil ? "低" : (weak ? "中" : (r.explicit ? "高" : "较高"))
+            let conf = r.info == nil ? L("低", "low") : (weak ? L("中", "medium") : (r.explicit ? L("高", "high") : L("较高", "fairly high")))
             kv.append(("confidence", .s(conf)))
             if visual || weak || r.info == nil, let s = shot(r.p, r.t, r.info?.frame, name: name, label: label) {
                 imageCount += 1; kv.append(("image", J.str(s.zoom ?? s.full)))
@@ -737,8 +764,8 @@ final class Controller: NSObject {
                     }
                     cs.append(.o(ckv))
                 }
-                kv.append(("basis", .s("没锁定，按光标停留推测")))
-                kv.append(("confidence", .s(cands.count == 1 ? "中" : "低")))
+                kv.append(("basis", .s(L("没锁定，按光标停留推测", "not locked; inferred from where the cursor rested"))))
+                kv.append(("confidence", .s(cands.count == 1 ? L("中", "medium") : L("低", "low"))))
                 kv.append(("candidates", .a(cs)))
             }
             items.append(.o(kv))
@@ -753,23 +780,26 @@ final class Controller: NSObject {
         if items.isEmpty, let d = full.max(by: { ($0.end - $0.start) < ($1.end - $1.start) }) {
             let r = Ref(kind: .speech, t: (d.start + d.end) / 2, p: d.p, rect: d.info?.frame, info: d.info)
             var kv = target(r, name: "1", label: "①")
-            kv[0] = ("basis", .s("整段话里光标停留最久处"))
+            kv[0] = ("basis", .s(L("整段话里光标停留最久处", "where the cursor rested longest")))
             items.append(.o([("n", .s("①"))] + kv))
         }
 
         _ = saveProcessShots(dir: dir, dwells: full, words: words)
 
-        var msg = "【语音+指点】\(annotatedText)\n"
+        var msg = L("【语音+指点】", "[Voice + pointing] ") + "\(annotatedText)\n"
         if !items.isEmpty {
-            msg += "\n编号对应的界面元素（rect 是屏幕坐标 x,y,宽,高；basis 是怎么确定的）：\n```json\n"
+            msg += L("\n编号对应的界面元素（rect 是屏幕坐标 x,y,宽,高；basis 是怎么确定的）：\n",
+                     "\nUI elements for each number (rect = screen x, y, width, height; basis = how it was determined):\n") + "```json\n"
             msg += items.map(\.text).joined(separator: "\n") + "\n```\n"
             if imageCount > 0 {
-                msg += visual ? "这次说的和外观有关，带 image 的条目附了标注图（红框是我指的元素），请先看图。\n"
-                              : "带 image 的条目元素信息不足，请看图（红框/红圈是我指的位置）。\n"
+                msg += visual ? L("这次说的和外观有关，带 image 的条目附了标注图（红框是我指的元素），请先看图。\n",
+                                "This is about appearance: entries with image have an annotated screenshot (the red box is what I pointed at). Please look at it first.\n")
+                              : L("带 image 的条目元素信息不足，请看图（红框/红圈是我指的位置）。\n",
+                                "Entries with image lack element info; please look at the screenshot (the red box/circle is where I pointed).\n")
             }
-            msg += "请结合原话判断每个编号实际指的是什么；拿不准就直接问我。"
+            msg += L("请结合原话判断每个编号实际指的是什么；拿不准就直接问我。", "Use what I said to work out what each number refers to; if you're unsure, just ask me.")
         }
-        msg += "\n（全部截图和过程记录在 \(dir.path)，一般用不到）"
+        msg += L("\n（全部截图和过程记录在 \(dir.path)，一般用不到）", "\n(All screenshots and the full record are in \(dir.path); usually not needed.)")
         try? msg.write(to: dir.appendingPathComponent("message.md"), atomically: true, encoding: .utf8)
         try? ("[\n" + items.map(\.text).joined(separator: ",\n") + "\n]\n").write(to: dir.appendingPathComponent("refs.json"), atomically: true, encoding: .utf8)
         // 调试用：保存原始数据，方便以后调对齐参数
@@ -785,7 +815,7 @@ final class Controller: NSObject {
         trail += "# markers\n"
         for m in markers { trail += String(format: "%.2f %d %d\n", m.t - pressT, Int(m.p.x), Int(m.p.y)) }
         trail += "# refs: t kind x y element\n"
-        for r in refs { trail += String(format: "%.2f %@ %d %d ", r.t - pressT, r.kind.rawValue, Int(r.p.x), Int(r.p.y)) + (r.info?.summary ?? "-") + "\n" }
+        for r in refs { trail += String(format: "%.2f %@ %d %d ", r.t - pressT, r.kind.label, Int(r.p.x), Int(r.p.y)) + (r.info?.summary ?? "-") + "\n" }
         try? trail.write(to: dir.appendingPathComponent("cursor.txt"), atomically: true, encoding: .utf8)
 
         processing = false
@@ -810,7 +840,8 @@ final class Controller: NSObject {
         guard !picked.isEmpty else { return 0 }
         let pdir = dir.appendingPathComponent("过程")
         try? FileManager.default.createDirectory(at: pdir, withIntermediateDirectories: true)
-        var index = "# 序号  时间段(秒)  光标位置  [控件信息：系统辅助功能读到的，常不准，仅供排查]\n#   那段时间说的话\n\n"
+        var index = L("# 序号  时间段(秒)  光标位置  [控件信息：系统辅助功能读到的，常不准，仅供排查]\n#   那段时间说的话\n\n",
+                      "# no.  time (s)  cursor  [element read via accessibility, for debugging]\n#   what was said then\n\n")
         var n = 0
         for d in picked {
             let mid = (d.start + d.end) / 2
@@ -824,8 +855,8 @@ final class Controller: NSObject {
             }
             // 停留期间（前后各放宽 0.5 秒）说的词
             let said = words.filter { $0.t + $0.duration >= d.start - 0.5 && $0.t <= d.end + 0.5 }.map(\.text).joined()
-            index += String(format: "%02d  %.1f–%.1fs  (%d, %d)  ", n, t0, t1, Int(d.p.x), Int(d.p.y)) + "[控件：" + (d.element ?? "-") + "]\n"
-            index += "    说：" + (said.isEmpty ? "（没说话）" : said) + "\n    图：\(name)\n\n"
+            index += String(format: "%02d  %.1f–%.1fs  (%d, %d)  ", n, t0, t1, Int(d.p.x), Int(d.p.y)) + L("[控件：", "[element: ") + (d.element ?? "-") + "]\n"
+            index += L("    说：", "    said: ") + (said.isEmpty ? L("（没说话）", "(nothing)") : said) + L("\n    图：", "\n    image: ") + "\(name)\n\n"
         }
         try? index.write(to: pdir.appendingPathComponent("index.txt"), atomically: true, encoding: .utf8)
         return n
@@ -836,11 +867,11 @@ final class Controller: NSObject {
         pb.clearContents()
         pb.setString(msg, forType: .string)
         guard autoPaste, !dryRun else {
-            toast("已复制到剪贴板")
+            toast(L("已复制到剪贴板", "Copied to clipboard"))
             return
         }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: claudeBundleID) else {
-            toast("找不到 Claude，已复制到剪贴板", seconds: 3)
+            toast(L("找不到 Claude，已复制到剪贴板", "Claude not found; copied to clipboard"), seconds: 3)
             return
         }
         // 新版 macOS 不让后台程序直接把别的 App 切到前台，要走“打开应用”这条路
@@ -859,12 +890,12 @@ final class Controller: NSObject {
                 let vUp = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: false)
                 vDown?.flags = .maskCommand; vUp?.flags = .maskCommand
                 vDown?.post(tap: .cghidEventTap); vUp?.post(tap: .cghidEventTap)
-                MainActor.assumeIsolated { Controller.shared.toast("已填入 Claude，确认后按回车发送", seconds: 2.5) }
+                MainActor.assumeIsolated { Controller.shared.toast(L("已填入 Claude，确认后按回车发送", "Pasted into Claude; press Return to send"), seconds: 2.5) }
             }
             return
         }
         if CACurrentMediaTime() > deadline {
-            toast("没能切到 Claude，消息已在剪贴板，请手动 ⌘V", seconds: 4)
+            toast(L("没能切到 Claude，消息已在剪贴板，请手动 ⌘V", "Couldn't switch to Claude; the message is on the clipboard, press ⌘V"), seconds: 4)
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
@@ -1095,7 +1126,7 @@ if let i = args.firstIndex(of: "--demo"), args.count > i + 4, let x = Double(arg
     let appItem = NSMenuItem()
     mainMenu.addItem(appItem)
     let appMenu = NSMenu()
-    appMenu.addItem(withTitle: "退出 PointTalk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appMenu.addItem(withTitle: L("退出 PointTalk", "Quit PointTalk"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appItem.submenu = appMenu
     app.mainMenu = mainMenu
     let delegate = AppDelegate()

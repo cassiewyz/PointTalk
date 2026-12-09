@@ -3,6 +3,18 @@ import CoreGraphics
 
 // 所有时间都用 CACurrentMediaTime() 的秒数；说话相关的时间在对齐前换算成同一时间轴。
 
+/// 界面和识别语言：中文 / English。默认跟随系统语言，菜单里可以切换。
+enum Lang {
+    static var en: Bool {
+        if let v = UserDefaults.standard.string(forKey: "lang") { return v == "en" }
+        return !(Locale.preferredLanguages.first ?? "zh").hasPrefix("zh")
+    }
+    static func set(english: Bool) { UserDefaults.standard.set(english ? "en" : "zh", forKey: "lang") }
+    static var speechLocale: String { en ? "en-US" : "zh-CN" }
+}
+/// 按当前语言取文字
+func L(_ zh: String, _ en: String) -> String { Lang.en ? en : zh }
+
 struct CursorSample {
     let t: Double
     let p: CGPoint          // 全局坐标，左上角为原点（CG 坐标）
@@ -51,7 +63,7 @@ enum Align {
     static let zhWords = ["这一块", "那一块", "这一个", "那一个", "这个", "那个", "这里", "那里", "这边", "那边",
                           "这块", "那块", "这儿", "那儿", "这些", "那些", "这种", "那种", "这行", "那行",
                           "这张", "那张", "这段", "那段", "这处", "此处"]
-    static let enWords = ["this", "that one", "these", "those", "here", "there"]
+    static let enWords = ["this one", "that one", "this", "these", "those", "here", "there"]
 
     /// 在识别出的词里找指代词，并按词内位置估算出它被说出的时间。
     static func findDeictics(_ words: [Word]) -> [Deictic] {
@@ -106,10 +118,17 @@ enum Align {
     static let visualWords = ["颜色", "配色", "美化", "好看", "难看", "丑", "样式", "风格", "字体", "字号", "对齐", "间距",
                               "布局", "排版", "图标", "阴影", "圆角", "大小", "太大", "太小", "位置", "挪", "移到", "背景",
                               "边框", "动画", "截图", "长什么样", "看起来", "显示", "红色", "蓝色", "绿色", "黄色", "黑色",
-                              "白色", "灰色", "紫色", "橙色", "粉色", "深色", "浅色", "高亮", "color", "style", "layout"]
+                              "白色", "灰色", "紫色", "橙色", "粉色", "深色", "浅色", "高亮"]
+    static let visualWordsEN = ["color", "colour", "style", "layout", "font", "align", "alignment", "spacing", "padding",
+                                "margin", "bigger", "smaller", "larger", "move", "background", "border", "icon", "shadow",
+                                "rounded", "looks", "look like", "ugly", "pretty", "design", "red", "blue", "green", "yellow",
+                                "black", "white", "gray", "grey", "purple", "orange", "pink", "dark", "light", "highlight",
+                                "size", "position", "animation", "screenshot", "theme"]
     static func visualIntent(_ text: String) -> Bool {
         let t = text.lowercased()
-        return visualWords.contains { t.contains($0) }
+        if visualWords.contains(where: { t.contains($0) }) { return true }
+        // 英文按整词匹配，免得 reduce 里的 red 也算
+        return visualWordsEN.contains { t.range(of: "\\b\($0)\\b", options: .regularExpression) != nil }
     }
 
     /// 从光标轨迹里找出“停住”的时段：半径 radius 内停留至少 minDur 秒。
@@ -200,21 +219,21 @@ enum Align {
     static func candidates(for d: Deictic, markers: [Marker], dwells: [Dwell], samples: [CursorSample],
                            before: Double = 2.0, after: Double = 1.5, maxN: Int = 3) -> [Candidate] {
         if let m = markers.min(by: { abs($0.t - d.t) < abs($1.t - d.t) }), abs(m.t - d.t) <= 2.0 {
-            return [Candidate(p: m.p, t: m.t, relation: "打点（确定）", element: nearestElement(m.t, dwells), certain: true, rank: -1)]
+            return [Candidate(p: m.p, t: m.t, relation: L("打点（确定）", "marker (certain)"), element: nearestElement(m.t, dwells), certain: true, rank: -1)]
         }
         var out: [Candidate] = []
         for dw in dwells {
             if d.t >= dw.start - 0.1 && d.t <= dw.end + 0.1 {
                 out.append(Candidate(p: dw.p, t: min(max(d.t, dw.start), dw.end),
-                                     relation: String(format: "说的时候正停在（停了 %.1fs）", dw.end - dw.start),
+                                     relation: String(format: L("说的时候正停在（停了 %.1fs）", "resting here while saying it (for %.1fs)"), dw.end - dw.start),
                                      element: dw.element, certain: false, rank: 0))
             } else if dw.end < d.t && d.t - dw.end <= before {
                 let g = d.t - dw.end
-                out.append(Candidate(p: dw.p, t: dw.end, relation: String(format: "说之前 %.1fs 停在（停了 %.1fs）", g, dw.end - dw.start),
+                out.append(Candidate(p: dw.p, t: dw.end, relation: String(format: L("说之前 %.1fs 停在（停了 %.1fs）", "rested here %.1fs before saying it (for %.1fs)"), g, dw.end - dw.start),
                                      element: dw.element, certain: false, rank: 1 + g))
             } else if dw.start > d.t && dw.start - d.t <= after {
                 let g = dw.start - d.t
-                out.append(Candidate(p: dw.p, t: dw.start, relation: String(format: "说完 %.1fs 后停到（停了 %.1fs）", g, dw.end - dw.start),
+                out.append(Candidate(p: dw.p, t: dw.start, relation: String(format: L("说完 %.1fs 后停到（停了 %.1fs）", "moved here %.1fs after saying it (for %.1fs)"), g, dw.end - dw.start),
                                      element: dw.element, certain: false, rank: 1 + g * 1.2))
             }
         }
@@ -224,7 +243,7 @@ enum Align {
             dedup.append(c)
         }
         if dedup.isEmpty, let p = cursorAt(d.t, samples) {
-            dedup.append(Candidate(p: p, t: d.t, relation: "说的时候光标在这里（光标在移动，没停住）",
+            dedup.append(Candidate(p: p, t: d.t, relation: L("说的时候光标在这里（光标在移动，没停住）", "cursor was here while saying it (moving, not resting)"),
                                    element: nearestElement(d.t, dwells), certain: false, rank: 0))
         }
         return Array(dedup.prefix(maxN))

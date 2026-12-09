@@ -35,8 +35,8 @@ struct ElementInfo {
     /// 一行描述（写进 cursor.txt / 过程索引）
     var summary: String {
         var s = name
-        if let t = text { s += "“\(clip(t, 60))”" } else if let c = contains { s += "（含“\(clip(c, 40))”）" }
-        if let i = inside { s += "（位于“\(clip(i, 40))”内）" }
+        if let t = text { s += " “\(clip(t, 60))”" } else if let c = contains { s += L("（含“\(clip(c, 40))”）", " (contains “\(clip(c, 40))”)") }
+        if let i = inside { s += L("（位于“\(clip(i, 40))”内）", " (inside “\(clip(i, 40))”)") }
         if let a = app { s += "[\(a)]" }
         return s.replacingOccurrences(of: "\n", with: " ")
     }
@@ -393,11 +393,16 @@ final class CanvasView: NSView {
 
 /// 录音中锁定的一个指向：说“这个”时自动锁定、⌃点选、⌃框选、中键打点。
 struct Ref {
-    enum Kind: String {
-        case speech = "说“这个”时自动锁定"
-        case click = "⌃点选（确定）"
-        case box = "⌃框选（确定）"
-        case marker = "中键打点（确定）"
+    enum Kind {
+        case speech, click, box, marker
+        var label: String {
+            switch self {
+            case .speech: return L("说“这个”时自动锁定", "auto-locked when you said “this”")
+            case .click: return L("⌃点选（确定）", "⌃ click (certain)")
+            case .box: return L("⌃框选（确定）", "⌃ box select (certain)")
+            case .marker: return L("中键打点（确定）", "middle-click marker (certain)")
+            }
+        }
     }
     let kind: Kind
     let t: Double
